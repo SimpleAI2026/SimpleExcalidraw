@@ -1,5 +1,7 @@
-const { readdirSync, writeFileSync } = require("fs");
-const files = readdirSync(`${__dirname}/../src/locales`);
+const { readdirSync, readFileSync, writeFileSync } = require("fs");
+const localesDir = `${__dirname}/../src/locales`;
+const percentagesPath = `${localesDir}/percentages.json`;
+const files = readdirSync(localesDir);
 
 const flatten = (object = {}, result = {}, extraKey = "") => {
   for (const key in object) {
@@ -16,7 +18,12 @@ const locales = files.filter(
   (file) => file !== "README.md" && file !== "percentages.json",
 );
 
-const percentages = {};
+let existingPercentages = {};
+try {
+  existingPercentages = JSON.parse(readFileSync(percentagesPath, "utf8"));
+} catch {}
+
+const percentages = { ...existingPercentages };
 
 for (let index = 0; index < locales.length; index++) {
   const currentLocale = locales[index];
@@ -29,7 +36,7 @@ for (let index = 0; index < locales.length; index++) {
 }
 
 writeFileSync(
-  `${__dirname}/../src/locales/percentages.json`,
+  percentagesPath,
   `${JSON.stringify(percentages, null, 2)}\n`,
   "utf8",
 );

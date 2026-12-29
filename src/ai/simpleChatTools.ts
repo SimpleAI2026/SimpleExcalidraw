@@ -2,67 +2,164 @@
  * SimpleChat 宿主工具：读取选区 / 场景摘要，并插入元素（绝不静默整页替换）。
  */
 import { randomId } from "../random";
+import { restoreElements } from "../data/restore";
+import { getCommonBounds } from "../element/bounds";
+import { safeParseJson } from "./safeParseJson";
+import { DEFAULT_CHAT_SYSTEM_PROMPT } from "./chatPrompt";
 import type { ExcalidrawElement } from "../element/types";
 import type { ExcalidrawImperativeAPI } from "../types";
 import type { SimpleChatTool } from "../components/SimpleChatSidebar";
 
-type ChatToolsDeps = {
+export { DEFAULT_CHAT_SYSTEM_PROMPT };
+
+export type ChatToolsDeps = {
   getExcalidrawAPI: () => ExcalidrawImperativeAPI | null | undefined;
-  getContainerName?: () => string;
+  getLanguage?: () => string;
 };
 
-const remapBinding = (binding: any, idMap: Map<string, string>) => {
-  if (!binding || typeof binding !== "object") {
-    return binding;
-  }
-  if (binding.elementId && idMap.has(binding.elementId)) {
-    return { ...binding, elementId: idMap.get(binding.elementId) };
-  }
-  return binding;
+const INSERT_GAP_PX = 48;
+const MAX_RANDOM_ID_ATTEMPTS = 10;
+
+const createIdAllocator = () => {
+  const used = new Set<string>();
+  let serial = 0;
+
+  const allocate = (): string => {
+    for (let attempt = 0; attempt < MAX_RANDOM_ID_ATTEMPTS; attempt++) {
+      const candidate = randomId();
+      if (
+        typeof candidate === "string" &&
+        candidate.length > 0 &&
+        !used.has(candidate)
+      ) {
+        used.add(candidate);
+        return candidate;
+      }
+    }
+    let candidate = `id-${++serial}`;
+    while (used.has(candidate)) {
+      candidate = `id-${++serial}`;
+    }
+    used.add(candidate);
+    return candidate;
+  };
+
+  return { allocate };
 };
 
-/** 与 AiButton.tsx 同逻辑：为插入元素分配新 id，并重映射绑定 / 分组。 */
+/** 为插入元素分配全新 id，只重映射本次插入内部的绑定 / 分组 / 容器 / frame 引用。 */
 export const withNewIds = (
   elements: readonly ExcalidrawElement[],
 ): ExcalidrawElement[] => {
+  const allocator = createIdAllocator();
   const idMap = new Map<string, string>();
   const groupIdMap = new Map<string, string>();
-  elements.forEach((el) => {
-    idMap.set(el.id, randomId());
+
+  const newIds = elements.map(() => allocator.allocate());
+  elements.forEach((el, index) => {
+    if (typeof el.id === "string" && !idMap.has(el.id)) {
+      idMap.set(el.id, newIds[index]);
+    }
     if (Array.isArray(el.groupIds)) {
-      el.groupIds.forEach((gid) => {
-        if (!groupIdMap.has(gid)) {
-          groupIdMap.set(gid, randomId());
+      for (const gid of el.groupIds) {
+        if (typeof gid === "string" && !groupIdMap.has(gid)) {
+          groupIdMap.set(gid, allocator.allocate());
         }
-      });
+      }
     }
   });
-  return elements.map((el) => {
-    const next: any = { ...el, id: idMap.get(el.id)! };
-    if (next.containerId && idMap.has(next.containerId)) {
-      next.containerId = idMap.get(next.containerId);
+
+  return elements.map((el, index) => {
+    const next: Record<string, any> = { ...el, id: newIds[index] };
+
+    next.groupIds = Array.isArray(el.groupIds)
+      ? el.groupIds
+          .filter(
+            (gid): gid is string =>
+              typeof gid === "string" && groupIdMap.has(gid),
+          )
+          .map((gid) => groupIdMap.get(gid)!)
+      : [];
+
+    const containerId = (el as any).containerId;
+    next.containerId =
+      typeof containerId === "string" &&
+      containerId.length > 0 &&
+      idMap.has(containerId)
+        ? idMap.get(containerId)!
+        : null;
+
+    const frameId = (el as any).frameId;
+    next.frameId =
+      typeof frameId === "string" && frameId.length > 0 && idMap.has(frameId)
+        ? idMap.get(frameId)!
+        : null;
+
+    if (Array.isArray(el.boundElements)) {
+      next.boundElements = el.boundElements
+        .filter((b: any) => b && typeof b.id === "string" && idMap.has(b.id))
+        .map((b: any) => ({ ...b, id: idMap.get(b.id)! }));
     }
-    if (next.frameId && idMap.has(next.frameId)) {
-      next.frameId = idMap.get(next.frameId);
-    }
-    if (Array.isArray(next.groupIds)) {
-      next.groupIds = next.groupIds.map(
-        (gid: string) => groupIdMap.get(gid) || gid,
-      );
-    }
-    if (Array.isArray(next.boundElements)) {
-      next.boundElements = next.boundElements.map((b: any) =>
-        b?.id && idMap.has(b.id) ? { ...b, id: idMap.get(b.id) } : b,
-      );
-    }
-    if (next.startBinding) {
-      next.startBinding = remapBinding(next.startBinding, idMap);
-    }
-    if (next.endBinding) {
-      next.endBinding = remapBinding(next.endBinding, idMap);
-    }
+
+    const startBinding = (el as any).startBinding;
+    next.startBinding =
+      startBinding &&
+      typeof startBinding.elementId === "string" &&
+      idMap.has(startBinding.elementId)
+        ? { ...startBinding, elementId: idMap.get(startBinding.elementId)! }
+        : null;
+
+    const endBinding = (el as any).endBinding;
+    next.endBinding =
+      endBinding &&
+      typeof endBinding.elementId === "string" &&
+      idMap.has(endBinding.elementId)
+        ? { ...endBinding, elementId: idMap.get(endBinding.elementId)! }
+        : null;
+
     return next as ExcalidrawElement;
   });
+};
+
+const shiftElementsWithoutOverlap = (
+  inserted: ExcalidrawElement[],
+  existing: readonly ExcalidrawElement[],
+): ExcalidrawElement[] => {
+  if (!inserted.length || !existing.length) {
+    return inserted;
+  }
+  const [curMinX, curMinY, curMaxX, curMaxY] = getCommonBounds(existing);
+  const [insMinX, insMinY, insMaxX, insMaxY] = getCommonBounds(inserted);
+  const hasFiniteBounds = [
+    curMinX,
+    curMinY,
+    curMaxX,
+    curMaxY,
+    insMinX,
+    insMinY,
+    insMaxX,
+    insMaxY,
+  ].every((n) => Number.isFinite(n));
+  if (!hasFiniteBounds) {
+    return inserted;
+  }
+
+  const overlaps =
+    insMinX < curMaxX + INSERT_GAP_PX &&
+    insMaxX > curMinX - INSERT_GAP_PX &&
+    insMinY < curMaxY + INSERT_GAP_PX &&
+    insMaxY > curMinY - INSERT_GAP_PX;
+  if (!overlaps) {
+    return inserted;
+  }
+
+  const dx = curMaxX + INSERT_GAP_PX - insMinX;
+  const dy = curMinY - insMinY;
+  return inserted.map((el) => ({
+    ...el,
+    x: el.x + dx,
+    y: el.y + dy,
+  }));
 };
 
 const summarizeElement = (el: ExcalidrawElement) => {
@@ -95,6 +192,7 @@ const normalizeElementsArray = (parsed: any): any[] | null => {
 
 export function createExcalidrawChatTools({
   getExcalidrawAPI,
+  getLanguage,
 }: ChatToolsDeps): SimpleChatTool[] {
   return [
     {
@@ -115,7 +213,7 @@ export function createExcalidrawChatTools({
         const selectedIds = appState?.selectedElementIds || {};
         const selected = api
           .getSceneElements()
-          .filter((el) => selectedIds[el.id]);
+          .filter((el) => selectedIds[el.id] && !el.isDeleted);
         return {
           ok: true,
           count: selected.length,
@@ -126,7 +224,7 @@ export function createExcalidrawChatTools({
     {
       name: "get_scene_summary",
       description:
-        "读取当前画布场景摘要：元素数量、按类型统计、画布名、选中数量。",
+        "返回当前画布名、首选输出语言、元素类型统计与有效选中数，回答画布问题或改图前按需调用。",
       parameters: {
         type: "object",
         properties: {},
@@ -143,13 +241,14 @@ export function createExcalidrawChatTools({
           byType[el.type] = (byType[el.type] || 0) + 1;
         }
         const appState = api.getAppState();
-        const selectedCount = Object.keys(
+        const selectedCount = Object.values(
           appState?.selectedElementIds || {},
-        ).length;
+        ).filter(Boolean).length;
         const name = (appState as any)?.name || document.title || "canvas";
         return {
           ok: true,
           name,
+          language: getLanguage?.() || "zh-CN",
           total: elements.length,
           selectedCount,
           byType,
@@ -160,13 +259,15 @@ export function createExcalidrawChatTools({
     {
       name: "insert_elements",
       description:
-        "将 Excalidraw 元素 JSON 数组插入当前画布（追加，不会整页替换）。传入 elements 数组或 { elements: [...] }。会重新分配 id。",
+        "将 Excalidraw 元素 JSON 数组插入当前画布（追加，不会整页替换）。传入 elements 数组或 { elements: [...] }。会补全默认字段、重新分配 id 并自动避让已有内容。",
       parameters: {
         type: "object",
         properties: {
           elements: {
+            type: "array",
+            items: { type: "object" },
             description:
-              "Excalidraw 元素数组，或包含 elements 字段的对象 / JSON 字符串",
+              "Excalidraw 元素对象数组（追加插入，自动补全默认字段、重映射内部 ID 并避让现有内容）",
           },
         },
         required: ["elements"],
@@ -178,12 +279,10 @@ export function createExcalidrawChatTools({
           return { ok: false, error: "Excalidraw API 尚未就绪" };
         }
 
-        let raw = args.elements ?? args;
+        let raw = args?.elements ?? args;
         if (typeof raw === "string") {
-          try {
-            const cleaned = raw.replace(/```(?:json)?\s*|\s*```/g, "").trim();
-            raw = JSON.parse(cleaned);
-          } catch {
+          raw = safeParseJson(raw);
+          if (raw == null) {
             return { ok: false, error: "elements 不是合法 JSON" };
           }
         }
@@ -193,131 +292,60 @@ export function createExcalidrawChatTools({
           return { ok: false, error: "未提供可插入的 elements 数组" };
         }
 
-        // 仅接受看起来像元素的对象；拒绝明显的整页替换 payload 静默行为
-        const asElements = arr.filter(
-          (el) => el && typeof el === "object" && typeof el.type === "string",
-        ) as ExcalidrawElement[];
-        if (!asElements.length) {
-          return { ok: false, error: "elements 中没有有效的 Excalidraw 元素" };
+        const allValid = arr.every(
+          (el) =>
+            el &&
+            typeof el === "object" &&
+            !Array.isArray(el) &&
+            typeof el.type === "string",
+        );
+        if (!allValid) {
+          return {
+            ok: false,
+            error: "elements 中每项都必须是含 type 字段的 Excalidraw 元素对象",
+          };
         }
 
-        const inserted = withNewIds(asElements);
+        let remapped: ExcalidrawElement[];
+        try {
+          const restored = restoreElements(
+            arr as ExcalidrawElement[],
+            null,
+            true,
+          );
+          if (!restored || !restored.length) {
+            return {
+              ok: false,
+              error: "elements 中没有有效的 Excalidraw 元素",
+            };
+          }
+          remapped = withNewIds(restored);
+        } catch (error: any) {
+          return {
+            ok: false,
+            error: `恢复元素失败: ${error?.message || String(error)}`,
+          };
+        }
+
         const current = api.getSceneElements();
-        // 追加插入，永不静默整页替换
-        api.updateScene({
-          elements: [...current, ...inserted],
-        });
+        const placed = shiftElementsWithoutOverlap(remapped, current);
+        try {
+          api.updateScene({
+            elements: [...current, ...placed],
+          });
+        } catch (error: any) {
+          return {
+            ok: false,
+            error: `更新画布失败: ${error?.message || String(error)}`,
+          };
+        }
 
         return {
           ok: true,
-          inserted: inserted.length,
-          ids: inserted.map((el) => el.id),
+          inserted: placed.length,
+          ids: placed.map((el) => el.id),
         };
       },
     },
   ];
-}
-
-export const DEFAULT_CHAT_SYSTEM_PROMPT = `你是 SimpleExcalidraw 画布助手。用户在右侧聊天；你可以通过工具读取选区 / 场景，并用 insert_elements 向画布追加元素。
-规则：
-- 需要了解选区时先调用 get_selection；需要全局概况时调用 get_scene_summary
-- 改图只用 insert_elements（追加插入；不要假设可以整页替换或删除）
-- 回复简洁；需要改图时优先用工具而不是只给文字列表
-- 插入的 elements 须为合法 Excalidraw 元素 JSON（含 type、x、y 等）`;
-
-/**
- * 根据画布上下文自动注入 systemPrompt（宿主只注入 prompt / temperature；密钥与模型在 Chat ⚙）。
- */
-export function buildAutoChatSystemPrompt(
-  ctx: {
-    canvasName?: string;
-    language?: string;
-    selectionSummary?: string;
-    sceneSummary?: string;
-  } = {},
-): string {
-  const parts = [DEFAULT_CHAT_SYSTEM_PROMPT];
-  const lang = ctx.language || "zh-CN";
-  parts.push(
-    `## Output language\nPrefer responding in ${
-      lang === "en" || lang.startsWith("en") ? "English" : "中文"
-    }.`,
-  );
-
-  const name = String(ctx.canvasName || "").trim();
-  if (name) {
-    parts.push(`## Current canvas\n- name: ${name}`);
-  }
-
-  const sel = String(ctx.selectionSummary || "").trim();
-  if (sel) {
-    parts.push(`## Current selection\n${sel}`);
-  }
-
-  const scene = String(ctx.sceneSummary || "").trim();
-  if (scene) {
-    parts.push(`## Scene summary\n${scene}`);
-  }
-
-  return parts.join("\n\n");
-}
-
-/** 一次性把旧 AI Modal 设置迁移到 SimpleChat localStorage。 */
-export function migrateHostChatSettingsOnce(storageKey: string) {
-  try {
-    const lsKey = `${storageKey || "simplechat"}:settings`;
-    if (localStorage.getItem(lsKey)) {
-      return;
-    }
-
-    let api = "";
-    let model = "";
-    let apiKey = "";
-    try {
-      const raw = localStorage.getItem("simpleexcalidraw_ai_settings");
-      if (raw) {
-        const saved = JSON.parse(raw) || {};
-        api = String(saved.api || "").trim();
-        model = String(saved.model || "").trim();
-        if (typeof saved.secret === "string" && saved.secret) {
-          apiKey = saved.secret;
-        }
-      }
-    } catch {
-      // ignore
-    }
-    try {
-      const sessionSecret = sessionStorage.getItem(
-        "simpleexcalidraw_ai_secret_session",
-      );
-      if (sessionSecret) {
-        apiKey = sessionSecret;
-      }
-    } catch {
-      // ignore
-    }
-
-    if (!api && !model && !apiKey) {
-      return;
-    }
-
-    // 旧 Modal 存的是完整 completions URL；SimpleChat 要 base
-    let apiBaseUrl = api.replace(/\/+$/, "");
-    apiBaseUrl = apiBaseUrl
-      .replace(/\/chat\/completions$/i, "")
-      .replace(/\/completions$/i, "");
-
-    const payload: Record<string, unknown> = {
-      apiBaseUrl,
-      model,
-      rememberKey: !!apiKey,
-      systemPrompt: "",
-    };
-    if (apiKey) {
-      payload.apiKey = apiKey;
-    }
-    localStorage.setItem(lsKey, JSON.stringify(payload));
-  } catch (e) {
-    console.warn("migrateHostChatSettingsOnce failed:", e);
-  }
 }

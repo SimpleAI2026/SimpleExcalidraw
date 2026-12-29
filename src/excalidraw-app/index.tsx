@@ -1,13 +1,15 @@
 import polyfill from "../polyfill";
 import LanguageDetector from "i18next-browser-languagedetector";
 import React, {
+  Suspense,
+  lazy,
   useEffect,
   useRef,
   useState,
   useMemo,
   useCallback,
 } from "react";
-import { ConfigProvider, theme as antdTheme } from "antd";
+import { ConfigProvider } from "antd";
 import { trackEvent } from "../analytics";
 import { getDefaultAppState } from "../appState";
 import { ErrorDialog } from "../components/ErrorDialog";
@@ -80,6 +82,7 @@ import {
   saveContainerViewport,
 } from "./data/containerLifecycle";
 import CustomStats from "./CustomStats";
+import { createAntdThemeConfig } from "./antdTheme";
 import { restore, restoreAppState, RestoredDataState } from "../data/restore";
 
 import "./index.scss";
@@ -99,20 +102,8 @@ import { parseLibraryTokensFromUrl, useHandleLibrary } from "../data/library";
 import { AppMainMenu } from "./components/AppMainMenu";
 // import { AppWelcomeScreen } from "./components/AppWelcomeScreen";
 import { AppFooter } from "./components/AppFooter";
-import {
-  SimpleChatSidebar,
-  type SimpleChatSidebarHandle,
-} from "../components/SimpleChatSidebar";
-import {
-  loadSidebarWidth,
-  clampSidebarWidth,
-  SC_WIDTH_DEFAULT,
-} from "../vendor/simplechat";
-import {
-  createExcalidrawChatTools,
-  buildAutoChatSystemPrompt,
-  migrateHostChatSettingsOnce,
-} from "../ai/simpleChatTools";
+
+const SimpleChatPanel = lazy(() => import("../components/SimpleChatPanel"));
 
 polyfill();
 
@@ -669,233 +660,68 @@ const ExcalidrawWrapper = () => {
 
   // —— SimpleChat 右侧面板 ——
   const [chatOpen, setChatOpen] = useState(false);
-  const [aiPanelWidth, setAiPanelWidth] = useState(() => {
-    try {
-      return typeof loadSidebarWidth === "function"
-        ? loadSidebarWidth()
-        : SC_WIDTH_DEFAULT;
-    } catch {
-      return SC_WIDTH_DEFAULT;
-    }
-  });
-  const chatSidebarRef = useRef<SimpleChatSidebarHandle | null>(null);
+  const [hasOpenedChat, setHasOpenedChat] = useState(false);
   const chatStorageKey = useMemo(
     () => `simpleexcalidraw-chat-${containerName || "default"}`,
     [containerName],
   );
+  const appShellRef = useRef<HTMLDivElement | null>(null);
+  const edgeToggleRef = useRef<HTMLButtonElement | null>(null);
 
-  const applyAiPanelWidth = useCallback(
-    (width: number, { emitResize = true }: { emitResize?: boolean } = {}) => {
-      const next = clampSidebarWidth(Number(width) || SC_WIDTH_DEFAULT);
-      setAiPanelWidth(next);
-      try {
-        document.documentElement.style.setProperty(
-          "--ai-panel-width",
-          `${next}px`,
-        );
-      } catch {
-        // ignore
-      }
-      if (emitResize) {
-        try {
-          window.dispatchEvent(new Event("resize"));
-        } catch {
-          // ignore
-        }
-      }
-    },
-    [],
-  );
+  const openChatPanel = useCallback(() => {
+    setHasOpenedChat(true);
+    setChatOpen(true);
+  }, []);
 
-  useEffect(() => {
-    applyAiPanelWidth(aiPanelWidth, { emitResize: false });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  const handleCloseChat = useCallback(() => {
+    setChatOpen(false);
   }, []);
 
   useEffect(() => {
-    const onOpenChat = () => {
-      setChatOpen(true);
-      applyAiPanelWidth(aiPanelWidth || loadSidebarWidth());
-    };
-    window.addEventListener(
-      "simpleexcalidraw:open-chat",
-      onOpenChat as EventListener,
-    );
-    return () => {
-      window.removeEventListener(
-        "simpleexcalidraw:open-chat",
-        onOpenChat as EventListener,
-      );
-    };
-  }, [aiPanelWidth, applyAiPanelWidth]);
-
-  useEffect(() => {
-    if (!chatOpen) {
-      return;
-    }
-    migrateHostChatSettingsOnce(chatStorageKey);
-    // Focus composer after panel mounts (Shadow DOM textarea).
-    let cancelled = false;
-    const focus = () => {
-      if (cancelled) {
+    const onOpenChat = (event: Event) => {
+      if (event.defaultPrevented) {
         return;
       }
-      chatSidebarRef.current?.focusComposer?.();
+      event.preventDefault();
+      openChatPanel();
     };
-    const raf = window.requestAnimationFrame(() => {
-      // Double-rAF: wait for <simple-chat> to attach shadow + textarea.
-      window.requestAnimationFrame(focus);
-    });
-    const t = window.setTimeout(focus, 50);
+    window.addEventListener("simpleexcalidraw:open-chat", onOpenChat);
     return () => {
-      cancelled = true;
-      window.cancelAnimationFrame(raf);
-      window.clearTimeout(t);
+      window.removeEventListener("simpleexcalidraw:open-chat", onOpenChat);
     };
-  }, [chatOpen, chatStorageKey]);
+  }, [openChatPanel]);
 
-  const chatTools = useMemo(
-    () =>
-      createExcalidrawChatTools({
-        getExcalidrawAPI: () => excalidrawAPI,
-      }),
-    [excalidrawAPI],
-  );
-
-  const autoChatSystemPrompt = useMemo(() => {
-    let selectionSummary = "";
-    let sceneSummary = "";
-    try {
-      if (excalidrawAPI) {
-        const elements = excalidrawAPI.getSceneElements();
-        const appState = excalidrawAPI.getAppState();
-        const selectedIds = appState?.selectedElementIds || {};
-        const selected = elements.filter((el) => selectedIds[el.id]);
-        selectionSummary = selected.length
-          ? selected
-              .slice(0, 20)
-              .map((el) => {
-                const text = (el as any).text
-                  ? ` text="${String((el as any).text).slice(0, 40)}"`
-                  : "";
-                return `- ${el.type}#${el.id.slice(0, 6)}${text}`;
-              })
-              .join("\n")
-          : "(none)";
-        const byType: Record<string, number> = {};
-        for (const el of elements) {
-          byType[el.type] = (byType[el.type] || 0) + 1;
+  const prevChatOpenRef = useRef(chatOpen);
+  useEffect(() => {
+    const prev = prevChatOpenRef.current;
+    prevChatOpenRef.current = chatOpen;
+    if (prev && !chatOpen) {
+      const raf = window.requestAnimationFrame(() => {
+        const btn = edgeToggleRef.current;
+        if (btn && !btn.hidden) {
+          btn.focus();
         }
-        sceneSummary = `total=${elements.length}; types=${JSON.stringify(
-          byType,
-        )}`;
-      }
-    } catch {
-      // ignore
+      });
+      return () => window.cancelAnimationFrame(raf);
     }
-    return buildAutoChatSystemPrompt({
-      canvasName: containerName,
-      language: langCode,
-      selectionSummary,
-      sceneSummary,
-    });
-  }, [excalidrawAPI, containerName, langCode]);
-
-  const simpleChatConfig = useMemo(
-    () => ({
-      systemPrompt: autoChatSystemPrompt,
-      temperature: 0.6,
-    }),
-    [autoChatSystemPrompt],
-  );
+  }, [chatOpen]);
 
   const isDarkTheme = theme === THEME.DARK;
-  const simpleChatThemeStyle = useMemo(() => {
-    const panelBg = isDarkTheme ? "#0f172a" : "#ffffff";
-    const fg = isDarkTheme ? "#f5f5f5" : "#1f2937";
-    const muted = isDarkTheme ? "rgba(255,255,255,0.65)" : "#737373";
-    const mutedBg = isDarkTheme ? "rgba(255,255,255,0.08)" : "#f5f5f5";
-    const border = isDarkTheme ? "rgba(255,255,255,0.14)" : "#e5e5e5";
-    return {
-      "--sc-background": panelBg,
-      "--sc-foreground": fg,
-      "--sc-muted": muted,
-      "--sc-muted-bg": mutedBg,
-      "--sc-border": border,
-      "--sc-primary": isDarkTheme ? "#a5b4fc" : "#6965db",
-      "--sc-primary-fg": "#fafafa",
-      "--sc-assistant-bg": panelBg,
-      "--sc-assistant-border": border,
-      "--sc-ring": isDarkTheme ? "#a5b4fc" : "#6965db",
-    } as React.CSSProperties;
-  }, [isDarkTheme]);
 
-  const simpleChatThemeCss = useMemo(() => {
-    const lines = Object.entries(simpleChatThemeStyle).map(
-      ([k, v]) => `  ${k}: ${v};`,
-    );
-    return [":host {", ...lines, "}"].join("\n");
-  }, [simpleChatThemeStyle]);
-
-  const onChatPanelResize = useCallback(
-    (payload: { width: number }) => {
-      applyAiPanelWidth(payload?.width);
-    },
-    [applyAiPanelWidth],
+  const antdThemeConfig = useMemo(
+    () => createAntdThemeConfig(isDarkTheme),
+    [isDarkTheme],
   );
-
-  const antdThemeConfig = useMemo(() => {
-    const isDark = theme === THEME.DARK;
-    return {
-      algorithm: isDark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
-      token: {
-        colorPrimary: "var(--color-primary, #6965db)",
-        colorLink: "var(--color-primary, #6965db)",
-        colorBgContainer: "var(--input-bg-color, #ffffff)",
-        colorBgElevated: "var(--island-bg-color, #ffffff)",
-        colorBgLayout: "var(--default-bg-color, #ffffff)",
-        colorText: "var(--text-primary-color, rgba(0, 0, 0, 0.88))",
-        colorTextHeading: "var(--text-primary-color, rgba(0, 0, 0, 0.88))",
-        colorTextSecondary: "var(--color-gray-50, rgba(0, 0, 0, 0.65))",
-        colorBorder: "var(--dialog-border-color, #ebebeb)",
-        colorBorderSecondary: "var(--dialog-border-color, #ebebeb)",
-        colorFillSecondary: "var(--popup-secondary-bg-color, #f5f5f5)",
-        borderRadius: 6,
-        fontFamily: "var(--ui-font, Assistant, system-ui, sans-serif)",
-      },
-      components: {
-        Modal: {
-          contentBg: "var(--island-bg-color, #ffffff)",
-          headerBg: "var(--island-bg-color, #ffffff)",
-          footerBg: "var(--island-bg-color, #ffffff)",
-          titleColor: "var(--text-primary-color, rgba(0, 0, 0, 0.88))",
-          colorBgMask: "rgba(18, 18, 18, 0.2)",
-          borderRadiusLG: 6,
-          contentPadding: 0,
-          headerPadding: "1.25rem 1.5rem 0.75rem",
-          bodyPadding: "1rem 1.5rem 1.25rem",
-          footerPadding: "0.75rem 1.5rem 1.25rem",
-          headerMarginBottom: 0,
-          footerMarginTop: 0,
-          headerBorderBottom: "1px solid var(--dialog-border-color, #ebebeb)",
-          footerBorderTop: "1px solid var(--dialog-border-color, #ebebeb)",
-        },
-      },
-    };
-  }, [theme]);
 
   return (
     <ConfigProvider theme={antdThemeConfig}>
       <div
-        style={
-          {
-            height: "100%",
-            ["--ai-panel-width" as any]: `${aiPanelWidth}px`,
-          } as React.CSSProperties
-        }
+        ref={appShellRef}
+        style={{ height: "100%" }}
         className={clsx("excalidraw-app", {
           "is-collaborating": isCollaborating,
           "with-ai-panel": chatOpen,
+          "theme--dark": isDarkTheme,
         })}
       >
         <div className="excalidraw-app__canvas">
@@ -956,51 +782,30 @@ const ExcalidrawWrapper = () => {
 
         {!chatOpen && (
           <button
+            ref={edgeToggleRef}
             type="button"
             className="ai-panel-edge-toggle"
-            title="SimpleChat"
-            onClick={() => {
-              setChatOpen(true);
-              applyAiPanelWidth(aiPanelWidth || loadSidebarWidth());
-            }}
+            title={t("other.chatPanelTitle")}
+            aria-label={t("other.chatPanelTitle")}
+            aria-controls="simplechat-ai-panel"
+            onClick={openChatPanel}
           >
-            Chat
+            {t("other.chatToggleLabel")}
           </button>
         )}
 
-        {chatOpen && (
-          <aside
-            className="ai-side-panel ai-side-panel--chat"
-            aria-label="SimpleChat"
-            style={
-              {
-                ["--ai-panel-width" as any]: `${aiPanelWidth}px`,
-              } as React.CSSProperties
-            }
-          >
-            <div className="ai-side-panel-chat">
-              <SimpleChatSidebar
-                key={chatStorageKey}
-                ref={chatSidebarRef}
-                open={true}
-                layout="panel"
-                position="right"
-                config={simpleChatConfig}
-                tools={chatTools}
-                storageKey={chatStorageKey}
-                themeId={isDarkTheme ? "terminal" : "bw"}
-                themeStyle={simpleChatThemeStyle}
-                themeCss={simpleChatThemeCss}
-                onClose={() => setChatOpen(false)}
-                onOpenChange={(v) => {
-                  if (!v) {
-                    setChatOpen(false);
-                  }
-                }}
-                onResize={onChatPanelResize}
-              />
-            </div>
-          </aside>
+        {hasOpenedChat && (
+          <Suspense fallback={null}>
+            <SimpleChatPanel
+              open={chatOpen}
+              storageKey={chatStorageKey}
+              langCode={langCode}
+              isDarkTheme={isDarkTheme}
+              excalidrawAPI={excalidrawAPI}
+              appShellRef={appShellRef}
+              onClose={handleCloseChat}
+            />
+          </Suspense>
         )}
       </div>
     </ConfigProvider>

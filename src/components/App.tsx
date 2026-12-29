@@ -226,6 +226,9 @@ import {
   setEraserCursor,
   updateActiveTool,
   getShortcutKey,
+  getKeyboardEventPath,
+  isEventInsideSimpleChat,
+  isEventInsideAnimateModal,
 } from "../utils";
 import {
   ContextMenu,
@@ -1962,6 +1965,23 @@ class App extends React.Component<AppProps, AppState> {
 
   private onKeyDown = withBatchedUpdates(
     (event: React.KeyboardEvent | KeyboardEvent) => {
+      const keyPath = getKeyboardEventPath(event);
+      if (
+        isEventInsideAnimateModal(event.target, document.activeElement, keyPath)
+      ) {
+        return;
+      }
+      if (
+        isEventInsideSimpleChat(
+          event.target,
+          document.activeElement,
+          keyPath,
+        ) &&
+        event.key !== KEYS.ESCAPE
+      ) {
+        return;
+      }
+
       // normalize `event.key` when CapsLock is pressed #2372
 
       if (
@@ -1996,25 +2016,6 @@ class App extends React.Component<AppProps, AppState> {
         IS_PLAIN_PASTE_TIMER = window.setTimeout(() => {
           IS_PLAIN_PASTE = false;
         }, 100);
-      }
-
-      // Shadow DOM retarget: focus inside <simple-chat> looks like the host element.
-      // Bail early so canvas hotkeys do not steal composer / settings keystrokes.
-      {
-        const ae = document.activeElement;
-        const host =
-          ae?.localName === "simple-chat"
-            ? ae
-            : event.target instanceof Element &&
-              (event.target.localName === "simple-chat" ||
-                event.target.closest?.("simple-chat"))
-            ? event.target.localName === "simple-chat"
-              ? event.target
-              : event.target.closest("simple-chat")
-            : null;
-        if (host && event.key !== KEYS.ESCAPE) {
-          return;
-        }
       }
 
       // prevent browser zoom in input fields
@@ -2231,6 +2232,17 @@ class App extends React.Component<AppProps, AppState> {
   });
 
   private onKeyUp = withBatchedUpdates((event: KeyboardEvent) => {
+    const keyPath = getKeyboardEventPath(event);
+    if (
+      isEventInsideAnimateModal(event.target, document.activeElement, keyPath)
+    ) {
+      return;
+    }
+    if (
+      isEventInsideSimpleChat(event.target, document.activeElement, keyPath)
+    ) {
+      return;
+    }
     if (event.key === KEYS.SPACE) {
       if (this.state.viewModeEnabled) {
         setCursor(this.canvas, CURSOR_TYPE.GRAB);

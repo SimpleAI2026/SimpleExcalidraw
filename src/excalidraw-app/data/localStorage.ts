@@ -198,7 +198,9 @@ export const validateContainerName = (
     reserved.includes(name) ||
     name.startsWith("excalidraw_") ||
     name.startsWith("excalidraw-") ||
-    name.startsWith("simpleexcalidraw_")
+    name.startsWith("simpleexcalidraw_") ||
+    name.startsWith("simpleexcalidraw-") ||
+    name.startsWith("simplechat:")
   ) {
     return { ok: false, reason: "reserved" };
   }

@@ -16,6 +16,10 @@ import { AppState, DataURL, LastActiveTool, Zoom } from "./types";
 import { unstable_batchedUpdates } from "react-dom";
 import { SHAPES } from "./shapes";
 import { isEraserActive, isHandToolActive } from "./appState";
+import {
+  ANIMATE_MODAL_ROOT_CLASS,
+  ANIMATE_SELECT_DROPDOWN_CLASS,
+} from "./animate/constants";
 
 let mockDateTime: string | null = null;
 
@@ -752,4 +756,147 @@ export const composeEventHandlers = <E>(
       return ourEventHandler?.(event);
     }
   };
+};
+
+export const getKeyboardEventPath = (
+  event: Event | { nativeEvent?: unknown; target?: EventTarget | null },
+): EventTarget[] => {
+  try {
+    if (event && typeof event === "object" && "nativeEvent" in event) {
+      const nativeEvent = event.nativeEvent;
+      if (
+        nativeEvent !== null &&
+        (typeof nativeEvent === "object" ||
+          typeof nativeEvent === "function") &&
+        typeof (nativeEvent as Event).composedPath === "function"
+      ) {
+        try {
+          const path = (nativeEvent as Event).composedPath();
+          if (Array.isArray(path)) {
+            return path;
+          }
+        } catch {
+          // fall back to event.composedPath / target below
+        }
+      }
+    }
+
+    if (event && typeof (event as Event).composedPath === "function") {
+      try {
+        const path = (event as Event).composedPath();
+        if (Array.isArray(path)) {
+          return path;
+        }
+      } catch {
+        // fall back to event.target below
+      }
+    }
+
+    const target = event?.target;
+    return target ? [target] : [];
+  } catch {
+    return [];
+  }
+};
+
+const matchesClosest = (
+  target: EventTarget | null | undefined,
+  selector: string,
+): boolean => {
+  if (target == null || typeof (target as Element).closest !== "function") {
+    return false;
+  }
+  try {
+    return (target as Element).closest(selector) !== null;
+  } catch {
+    return false;
+  }
+};
+
+const isSimpleChatNode = (node: EventTarget | null | undefined): boolean => {
+  if (node == null) {
+    return false;
+  }
+  try {
+    if ((node as Element).localName === "simple-chat") {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return matchesClosest(node, "simple-chat");
+};
+
+export const isEventInsideSimpleChat = (
+  eventTarget: EventTarget | null,
+  activeElement: Element | null,
+  composedPath?: readonly EventTarget[],
+): boolean => {
+  try {
+    if (isSimpleChatNode(activeElement) || isSimpleChatNode(eventTarget)) {
+      return true;
+    }
+    if (composedPath) {
+      for (const node of composedPath) {
+        if (isSimpleChatNode(node)) {
+          return true;
+        }
+      }
+    }
+  } catch {
+    return false;
+  }
+  return false;
+};
+
+export const ANIMATE_MODAL_EVENT_SELECTOR = `.${ANIMATE_MODAL_ROOT_CLASS}, .${ANIMATE_SELECT_DROPDOWN_CLASS}`;
+
+const isAnimateModalOpenInDom = (): boolean => {
+  if (typeof document === "undefined") {
+    return false;
+  }
+  try {
+    const wrap = document.querySelector<HTMLElement>(
+      `.${ANIMATE_MODAL_ROOT_CLASS} .ant-modal-wrap`,
+    );
+    return wrap !== null && wrap.style.display !== "none";
+  } catch {
+    return false;
+  }
+};
+
+export const isEventInsideAnimateModal = (
+  eventTarget: EventTarget | null,
+  activeElement: Element | null,
+  composedPath?: readonly EventTarget[],
+  modalOpen?: boolean,
+): boolean => {
+  const effectiveModalOpen =
+    typeof modalOpen === "boolean" ? modalOpen : isAnimateModalOpenInDom();
+
+  try {
+    if (
+      matchesClosest(eventTarget, ANIMATE_MODAL_EVENT_SELECTOR) ||
+      matchesClosest(activeElement, ANIMATE_MODAL_EVENT_SELECTOR)
+    ) {
+      return true;
+    }
+    if (composedPath) {
+      for (const node of composedPath) {
+        if (matchesClosest(node, ANIMATE_MODAL_EVENT_SELECTOR)) {
+          return true;
+        }
+      }
+    }
+    if (
+      effectiveModalOpen &&
+      typeof document !== "undefined" &&
+      (eventTarget === document || eventTarget === document.body)
+    ) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
 };

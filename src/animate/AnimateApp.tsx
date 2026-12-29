@@ -1,12 +1,13 @@
-import React, { useState, useEffect } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Modal } from "antd";
-import type { ModalProps } from "antd";
 import {
   useExcalidrawAppState,
+  useExcalidrawContainer,
   useExcalidrawElements,
 } from "../components/App";
 import { Viewer } from "./Viewer";
 import { AnimateConfig } from "./AnimateConfig";
+import { ANIMATE_MODAL_ROOT_CLASS } from "./constants";
 import { t } from "../i18n";
 import "./AnimateDialog.scss";
 
@@ -15,83 +16,68 @@ interface AnimateAppProps {
   onCancel: () => void;
 }
 
-const getExcalidrawContainer = (): HTMLElement => {
-  return (
-    (document.querySelector(".excalidraw") as HTMLElement | null) ||
-    document.body
-  );
-};
-
-const animateModalStyles: ModalProps["styles"] = {
-  mask: {
-    background: "rgba(18, 18, 18, 0.2)",
-  },
-  container: {
-    background: "var(--island-bg-color)",
-    border: "1px solid var(--dialog-border-color)",
-    boxShadow: "var(--modal-shadow)",
-    borderRadius: 6,
-    padding: 0,
-    color: "var(--text-primary-color)",
-    overflow: "hidden",
-  },
-  header: {
-    background: "var(--island-bg-color)",
-    borderBottom: "1px solid var(--dialog-border-color)",
-    marginBottom: 0,
-    padding: "1.25rem 1.5rem 0.75rem",
-    borderRadius: 0,
-    color: "var(--text-primary-color)",
-  },
-  body: {
-    background: "var(--island-bg-color)",
-    color: "var(--text-primary-color)",
-    padding: "1rem 1.5rem 1.25rem",
-    height: "min(80vh, 720px)",
-  },
-};
-
 export const AnimateApp: React.FC<AnimateAppProps> = ({ open, onCancel }) => {
   const elements = useExcalidrawElements();
   const appState = useExcalidrawAppState();
+  const { container } = useExcalidrawContainer();
   const [duration, setDuration] = useState(10000);
   const [loop, setLoop] = useState(false);
   const [version, setVersion] = useState(0);
   const [paused, setPaused] = useState(false);
-  const [isSmallScreen, setIsSmallScreen] = useState(
-    typeof window !== "undefined" ? window.innerWidth < 500 : false,
+  const prevOpenRef = useRef(open);
+
+  const canvasWidth =
+    container?.clientWidth ||
+    appState.width ||
+    (typeof window !== "undefined" ? window.innerWidth : 1024);
+  const isCompact = canvasWidth < 640;
+  const rootClassName = isCompact
+    ? `${ANIMATE_MODAL_ROOT_CLASS} ${ANIMATE_MODAL_ROOT_CLASS}--compact`
+    : ANIMATE_MODAL_ROOT_CLASS;
+
+  const getModalContainer = useCallback(
+    () => container || document.body,
+    [container],
   );
 
-  useEffect(() => {
-    const handleResize = () => setIsSmallScreen(window.innerWidth < 500);
-    window.addEventListener("resize", handleResize);
-    return () => window.removeEventListener("resize", handleResize);
+  const handleAfterClose = useCallback(() => {
+    setPaused(false);
   }, []);
 
-  const handleReplay = () => {
-    setVersion((v) => v + 1);
+  const handleDurationChange = useCallback((next: number) => {
+    setDuration(next);
     setPaused(false);
-  };
+  }, []);
+
+  const handleReplay = useCallback(() => {
+    setPaused(false);
+    setVersion((v) => v + 1);
+  }, []);
+
+  useEffect(() => {
+    const prev = prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (open && !prev) {
+      setPaused(false);
+      setVersion((v) => v + 1);
+    }
+  }, [open]);
 
   return (
     <Modal
       open={open}
       onCancel={onCancel}
       footer={null}
-      width={isSmallScreen ? "100%" : "90%"}
-      style={
-        isSmallScreen
-          ? { maxWidth: "100vw", margin: 0, top: 8 }
-          : { maxWidth: 1200, top: 20 }
+      width={
+        isCompact ? "calc(100vw - 16px)" : "min(1200px, calc(100vw - 32px))"
       }
       title={t("other.animateTitle")}
       centered
-      className="AnimateModal"
-      rootClassName="AnimateModalRoot"
-      styles={animateModalStyles}
+      rootClassName={rootClassName}
       maskClosable={false}
       destroyOnHidden
-      getContainer={getExcalidrawContainer}
+      afterClose={handleAfterClose}
+      getContainer={getModalContainer}
     >
       <div className="AnimateModal__body">
         <div className="AnimateModal__viewer">
@@ -107,7 +93,7 @@ export const AnimateApp: React.FC<AnimateAppProps> = ({ open, onCancel }) => {
         <div className="AnimateModal__config">
           <AnimateConfig
             duration={duration}
-            setDuration={setDuration}
+            setDuration={handleDurationChange}
             loop={loop}
             setLoop={setLoop}
             onReplay={handleReplay}

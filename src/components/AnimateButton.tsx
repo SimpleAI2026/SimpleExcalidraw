@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { ToolButton } from "./ToolButton";
 import { AnimateApp } from "../animate/AnimateApp";
 import { t } from "../i18n";
@@ -25,14 +25,21 @@ export const AnimateButton = () => {
   const elements = useExcalidrawElements();
   const isEmpty = !elements?.length;
 
+  useEffect(() => {
+    if (isEmpty && open) {
+      setOpen(false);
+    }
+  }, [isEmpty, open]);
+
   return (
     <>
       <ToolButton
         type="icon"
         title={t("other.animatePlay")}
         aria-label={t("other.animatePlay")}
+        data-testid="toolbar-animate"
         icon={PlayIcon}
-        className={isEmpty ? "disabled" : undefined}
+        aria-disabled={isEmpty || undefined}
         onClick={() => {
           if (isEmpty) {
             message.info(t("other.animateEmptyDisabled"));
@@ -41,9 +48,7 @@ export const AnimateButton = () => {
           setOpen(true);
         }}
       />
-      {open && !isEmpty && (
-        <AnimateApp open={open} onCancel={() => setOpen(false)} />
-      )}
+      <AnimateApp open={open} onCancel={() => setOpen(false)} />
     </>
   );
 };

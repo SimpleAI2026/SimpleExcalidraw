@@ -111,19 +111,32 @@ export const SwitchSceneDialog = ({
                     onConfirm={() => handleDelete(scene)}
                     disabled={containerList.length <= 1}
                   >
-                    <CloseCircleOutlined
+                    <button
+                      type="button"
+                      disabled={containerList.length <= 1}
                       aria-label={t("other.deleteCanvasConfirm", {
                         name: scene,
                       })}
                       style={{
-                        display: "block",
-                        flex: 0,
-                        width: 20,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        flex: "0 0 auto",
+                        minWidth: 32,
+                        minHeight: 32,
+                        padding: 0,
+                        margin: 0,
+                        border: "none",
+                        borderRadius: "var(--border-radius-md)",
+                        background: "transparent",
+                        color: "var(--icon-fill-color)",
                         opacity: containerList.length <= 1 ? 0.35 : 1,
                         cursor:
                           containerList.length <= 1 ? "not-allowed" : "pointer",
                       }}
-                    />
+                    >
+                      <CloseCircleOutlined />
+                    </button>
                   </Popconfirm>
                 </List.Item>
               );

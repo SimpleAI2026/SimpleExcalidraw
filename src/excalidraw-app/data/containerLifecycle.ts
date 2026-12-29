@@ -23,9 +23,6 @@ import {
 } from "./localStorage";
 import { updateStaleImageStatuses } from "./FileManager";
 
-import { message } from "antd";
-import { t } from "../../i18n";
-
 const filesStore = createStore("files-db", "files-store");
 
 export const CONTAINER_CHANGE_EVENT = "simpleexcalidraw:container-change";
@@ -36,12 +33,7 @@ export type ContainerChangeDetail =
   | { type: "switch"; name: string }
   | { type: "new"; name: string }
   | { type: "delete"; name: string }
-  | { type: "rename"; oldName: string; newName: string }
-  | {
-      type: "newWithElements";
-      name: string;
-      elements: readonly ExcalidrawElement[];
-    };
+  | { type: "rename"; oldName: string; newName: string };
 
 /** Per-canvas viewport slice (B-09 light): scroll/zoom only; theme stays global. */
 export type ContainerViewportSlice = {
@@ -321,36 +313,6 @@ export const applyContainerChange = async (
       appState: sceneAppStateForContainer(detail.name, currentAppState),
       commitToHistory: false,
     });
-    return finish(detail.name);
-  }
-
-  if (detail.type === "newWithElements") {
-    try {
-      localStorage.setItem(detail.name, JSON.stringify(detail.elements));
-    } catch (error: any) {
-      console.error(error);
-      if (
-        error?.name === "QuotaExceededError" ||
-        error?.code === 22 ||
-        error?.code === 1014
-      ) {
-        try {
-          message.error(t("other.storageQuotaExceeded"));
-        } catch {
-          // ignore toast failures
-        }
-      }
-      excalidrawAPI.updateScene({ appState: { openDialog: null } });
-      return finish(currentName);
-    }
-    setContainerNameToStorage(detail.name);
-    excalidrawAPI.history.clear();
-    excalidrawAPI.updateScene({
-      elements: detail.elements as ExcalidrawElement[],
-      appState: sceneAppStateForContainer(detail.name, currentAppState),
-      commitToHistory: false,
-    });
-    await loadFilesForScene(excalidrawAPI, detail.elements);
     return finish(detail.name);
   }
 

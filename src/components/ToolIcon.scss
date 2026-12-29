@@ -16,6 +16,23 @@
     }
 
     @include toolbarButtonColorStates;
+
+    &[aria-disabled="true"] {
+      opacity: 0.45;
+      cursor: default;
+
+      &:hover {
+        opacity: 0.45;
+        cursor: default;
+      }
+
+      .ToolIcon__icon {
+        &:hover,
+        &:active {
+          background: transparent;
+        }
+      }
+    }
   }
 
   .ToolIcon--plain {

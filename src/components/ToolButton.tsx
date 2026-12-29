@@ -26,6 +26,7 @@ type ToolButtonBaseProps = {
   selected?: boolean;
   className?: string;
   isLoading?: boolean;
+  "aria-disabled"?: boolean;
 };
 
 type ToolButtonProps =
@@ -42,7 +43,7 @@ type ToolButtonProps =
   | (ToolButtonBaseProps & {
       type: "icon";
       children?: React.ReactNode;
-      onClick?(): void;
+      onClick?(event: React.MouseEvent): void;
     })
   | (ToolButtonBaseProps & {
       type: "radio";
@@ -118,6 +119,7 @@ export const ToolButton = React.forwardRef((props: ToolButtonProps, ref) => {
         hidden={props.hidden}
         title={props.title}
         aria-label={props["aria-label"]}
+        aria-disabled={props["aria-disabled"]}
         type={type}
         onClick={onClick}
         ref={innerRef}
