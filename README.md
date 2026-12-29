@@ -20,8 +20,8 @@ SimpleExcalidraw 是 [Excalidraw](https://github.com/excalidraw/excalidraw) 的�
 
 ## 截图
 
-![](./dev-docs/images/ScreenShot1.png)  
-![](./dev-docs/images/ScreenShot2.png)
+![中文手写体画布与多画布菜单](./dev-docs/images/ScreenShot1.png)  
+![AI 画布对话（SimpleChat）面板](./dev-docs/images/ScreenShot2.png)
 
 ## AI 助手说明
 

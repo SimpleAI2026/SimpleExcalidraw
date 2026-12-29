@@ -20,8 +20,8 @@ See [`plan/`](./plan/README.md) for bugs and roadmap detail.
 
 ## Screenshots
 
-![](./dev-docs/images/ScreenShot1.png)  
-![](./dev-docs/images/ScreenShot2.png)
+![Handwriting canvas with multi-canvas menu](./dev-docs/images/ScreenShot1.png)  
+![SimpleChat AI canvas assistant panel](./dev-docs/images/ScreenShot2.png)
 
 ## AI assistant
 
